@@ -1032,6 +1032,69 @@ import os
 import traceback
 from opcua import ua
 
+# Create Flask app
+app = Flask(__name__)
+
+# Enable CORS (VERY IMPORTANT)
+CORS(app)
+from flask import request, jsonify
+import requests
+# Load environment variables
+# Move load_dotenv() to the very top of your file, right after imports
+load_dotenv()
+
+# Initialize the Key AFTER loading dotenv
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
+
+@app.route("/chatbot", methods=["POST"])
+def chatbot():
+    try:
+        data = request.json
+        user_message = data.get("message")
+        
+        if not user_message:
+            return jsonify({"reply": "Please provide a message."}), 400
+
+        # FIXED URL: Removed '-latest' and ensured v1 stability
+       # Updated for 2026 stable endpoints
+        url = f"https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+
+        payload = {
+            "contents": [
+                {
+                    "parts": [
+                        {
+                            "text": f"System: You are HealthBot, an AI health assistant. Rules: Reply in 2 to 3 lines only. Give general health advice. Do not diagnose diseases. User: {user_message}"
+                        }
+                    ]
+                }
+            ]
+        }
+
+        response = requests.post(url, json=payload)
+        
+        # Log for debugging
+        print("GEMINI STATUS:", response.status_code)
+
+        if response.status_code != 200:
+            return jsonify({"reply": f"API Error ({response.status_code}). Check your API key and URL."})
+
+        result = response.json()
+        
+        # Safe extraction
+        try:
+            reply = result["candidates"][0]["content"]["parts"][0]["text"]
+            return jsonify({"reply": reply})
+        except (KeyError, IndexError):
+            return jsonify({"reply": "I'm sorry, I couldn't process that health query."})
+
+    except Exception as e:
+        print("CHATBOT ERROR:", traceback.format_exc())
+        return jsonify({"reply": "Backend processing error."})
+
+
+
+
 # =========================
 # Dummy model
 # =========================
@@ -1039,11 +1102,6 @@ class DummyBradyModel:
     def predict(self, X):
         return [0] * len(X)
 
-# Load environment variables
-load_dotenv()
-
-app = Flask(__name__)
-CORS(app)
 
 # =========================
 # CONFIG
@@ -1343,3 +1401,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
