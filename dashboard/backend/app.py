@@ -1057,6 +1057,7 @@ def chatbot():
 
         # FIXED URL: Removed '-latest' and ensured v1 stability
        # Updated for 2026 stable endpoints
+        # 
         url = f"https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
 
         payload = {
