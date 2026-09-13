@@ -94,7 +94,8 @@ useEffect(() => {
   return () => {
     unsubscribe();
   };
-}, [user, database]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [user]);
 
 
 
@@ -132,7 +133,8 @@ useEffect(() => {
   return () => {
     unsubRealtime();
   };
-}, [database, user]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+}, [user]);
 
   useEffect(() => {
     if (!user) return;
@@ -163,7 +165,7 @@ useEffect(() => {
     fetchLiveData();
     const interval = setInterval(fetchLiveData, 5000);
     return () => clearInterval(interval);
-  }, [user]);
+  }, [user, userProfile?.name]);
 
   const initLogsListener = async (uid) => {
       if (!database) return;
@@ -713,9 +715,9 @@ useEffect(() => {
         <div className="container mx-auto flex justify-between items-center">
           <p className="text-sm">© 2025 IoT Health Monitoring System</p>
           <div className="flex items-center space-x-4 text-sm">
-            <a href="#" className="hover:underline">Privacy Policy</a>
-            <a href="#" className="hover:underline">Terms of Service</a>
-            <a href="#" className="hover:underline">Contact Support</a>
+            <button type="button" className="hover:underline bg-transparent border-0 p-0 text-inherit cursor-pointer">Privacy Policy</button>
+            <button type="button" className="hover:underline bg-transparent border-0 p-0 text-inherit cursor-pointer">Terms of Service</button>
+            <button type="button" className="hover:underline bg-transparent border-0 p-0 text-inherit cursor-pointer">Contact Support</button>
           </div>
         </div>
       </footer>

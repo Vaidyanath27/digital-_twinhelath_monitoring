@@ -61,7 +61,11 @@ The **IoT Health Monitoring System** is a comprehensive solution for real-time p
 ## ✨ Features
 
 ### Core Features
-- ✅ **Real-time Monitoring**: Track heart rate and SpO2 levels every 2 seconds
+- ✅ **3D Interactive Bio-Twin Avatar**: Real-time WebGL anatomical model with dynamic cardiac pulsation, organ shaders, and browser audio/desktop emergency alarms
+- ✅ **"What-If" In-Silico Simulation Sandbox**: Predictive physiological modeling (Exercise, Beta-Blockers, Caffeine, Hypoxia) evaluated across 4 ML models with Gemini 2.5 Flash clinical reasoning
+- ✅ **Cross-Device Emergency Telegram Alerts**: Instant push notifications to smartwatches, smartphones, and PCs via `@HealthTwinAlert_bot` with real patient identification and clinical triage
+- ✅ **Manual Input with HiveMQ Cloud MQTT Integration**: Full parameter override with immediate TLS publishing to `iot/health/heartrate`, `iot/health/spo2`, and `iot/health/vitals`
+- ✅ **Real-time Monitoring**: Track heart rate and SpO2 levels with interactive charts
 - ✅ **AI Predictions**: 4 ML models detect:
   - Anomaly Detection (Isolation Forest)
   - Arrhythmia (Irregular heart rhythm)
@@ -70,19 +74,20 @@ The **IoT Health Monitoring System** is a comprehensive solution for real-time p
 - ✅ **Smart Recommendations**: Detailed health advice based on detected conditions
 - ✅ **Cloud Storage**: Firebase Realtime Database for data persistence
 - ✅ **Industrial Protocols**: 
-  - MQTT for IoT communication
+  - MQTT (HiveMQ Cloud over TLS 8883) for IoT communication
   - OPC UA for industrial monitoring
-- ✅ **Data Export**: Download historical data as CSV
-- ✅ **Dark/Light Mode**: Beautiful, responsive UI
+- ✅ **Data Export**: Download historical data as CSV or formatted clinical reports
+- ✅ **Dark/Light Mode**: Beautiful, responsive modern UI
 
 ### Technical Features
-- 🔐 Secure TLS/SSL communication
-- 📡 Real-time WebSocket updates
-- 🎨 Modern React dashboard with Recharts
-- 🐍 Python Flask backend
-- 🔄 Synthetic data generation for testing
-- 📊 Historical data logging
-- 🌐 Cross-platform compatibility
+- 🔐 Secure TLS/SSL communication (MQTT on port 8883)
+- 🤖 Google Gemini AI Flash integration for medical conversational agent & prognostic reasoning
+- 📡 Real-time WebSocket and HTTP polling updates
+- 🎨 Modern React 19 dashboard with Three.js & Recharts
+- 🐍 Python Flask backend with scikit-learn & joblib
+- 🔄 Seamless switching between real-time dataset playback and manual override
+- 📊 Historical data logging with reverse-chronological view (today's newest logs at the top)
+- 🌐 Cross-platform compatibility (Desktop, Tablet, Mobile)
 
 ---
 

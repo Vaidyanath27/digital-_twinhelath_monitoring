@@ -41,8 +41,8 @@ tachy_node.set_writable()
 status_node.set_writable()
 rec_node.set_writable()
 
-print("🚀 OPC UA Server Running at: opc.tcp://localhost:4840/health/server/")
-print("📌 Namespace Index =", namespace)
+print("[OPC UA] Server Running at: opc.tcp://localhost:4840/health/server/")
+print(f"[OPC UA] Namespace Index = {namespace}")
 
 server.start()
 
@@ -53,5 +53,5 @@ try:
         time.sleep(1)
 
 except KeyboardInterrupt:
-    print("🛑 Stopping OPC UA Server...")
+    print("[OPC UA] Stopping server...")
     server.stop()

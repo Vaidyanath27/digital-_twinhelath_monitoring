@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import "./HealthChatbot.css";
 
 
+// eslint-disable-next-line no-unused-vars
 const SYSTEM_PROMPT = `You are HealthBot, an expert AI health analyst and medical information assistant.
 
 STRICT RULES:
@@ -33,7 +34,7 @@ const INIT_MSG     = {
 };
 
 function cleanText(t) {
-  return t.replace(/\*{1,3}/g,"").replace(/#{1,6}\s?/g,"").replace(/^[\-•]\s/gm,"").trim();
+  return t.replace(/\*{1,3}/g,"").replace(/#{1,6}\s?/g,"").replace(/^[-•]\s/gm,"").trim();
 }
 
 function fmtTime(ts) {
@@ -363,7 +364,7 @@ try {
           <div className="hb-topics">
             {QUICK_TOPICS.map(({label,icon})=>(
               <button
-                key={label} className="hb-pill"
+                key={label} className={`hb-pill ${hoveredPill === label ? "hb-pill-hovered" : ""}`}
                 onClick={()=>sendMessage(label)} disabled={loading}
                 onMouseEnter={()=>setHoveredPill(label)}
                 onMouseLeave={()=>setHoveredPill(null)}
