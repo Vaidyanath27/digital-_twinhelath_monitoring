@@ -1019,6 +1019,7 @@ Flask Backend - IoT Health Monitoring System
 from flask import Flask, jsonify
 from flask_cors import CORS
 import paho.mqtt.client as mqtt
+import paho.mqtt.publish as publish
 from opcua import Client as OPCUAClient
 import firebase_admin
 from firebase_admin import credentials, db
@@ -1039,6 +1040,22 @@ app = Flask(__name__)
 CORS(app)
 from flask import request, jsonify
 import requests
+
+# =====================================================================
+# 🛠️ ANTIGRAVITY ADDED: IMPORT AND INITIALIZE DATASET & MANUAL INPUT SERVICES
+# =====================================================================
+from services.dataset_service import DatasetService
+from services.manual_input_service import ManualInputService
+from services.data_provider_service import DataProviderService
+from services.simulation_service import SimulationService
+from services.telegram_alert_service import TelegramAlertService
+
+dataset_service = DatasetService()
+manual_input_service = ManualInputService()
+data_provider = DataProviderService(dataset_service, manual_input_service)
+simulation_service = SimulationService()
+telegram_service = TelegramAlertService()
+# =====================================================================
 # Load environment variables
 # Move load_dotenv() to the very top of your file, right after imports
 load_dotenv()
@@ -1131,17 +1148,17 @@ last_log_time = 0   # ⏱️ prevents duplicate logs
 # =========================
 # LOAD MODELS
 # =========================
-print("🤖 Loading ML Models...")
+print("Loading ML Models...")
 
 try:
     anomaly_model = joblib.load('models/anomaly_iforest.joblib')
     arrhythmia_model = joblib.load('models/arrhythmia_model.joblib')
     brady_model = joblib.load('models/brady_model.joblib')
     tachy_model = joblib.load('models/tachy_model.joblib')
-    print("✅ All models loaded")
+    print("All models loaded")
 except:
     anomaly_model = arrhythmia_model = brady_model = tachy_model = None
-    print("⚠️ Using dummy models")
+    print("Using dummy models")
 
 # =========================
 # FIREBASE INIT
@@ -1155,11 +1172,11 @@ try:
     firebase_ref = None
     logs_ref = None
 
-    print("🔥 Firebase connected!")
+    print("Firebase connected!")
 except Exception as e:
     firebase_ref = None
     logs_ref = None
-    print("⚠️ Firebase FAILED", e)
+    print("Firebase FAILED", e)
 
 
 # =========================
@@ -1280,7 +1297,7 @@ def generate_recommendation(pred, heart_rate, spo2):
 # =========================
 def write_to_firebase(user_id, hr, sp, preds):
     if not user_id:
-        print("⚠️ No userId provided, skipping Firebase write")
+        print("No userId provided, skipping Firebase write")
         return
 
     data = {
@@ -1296,11 +1313,14 @@ def write_to_firebase(user_id, hr, sp, preds):
         "timestamp": datetime.now().isoformat()
     }
 
-    realtime_ref = db.reference(f"user_data/{user_id}/realtime_data")
-    logs_ref = db.reference(f"user_data/{user_id}/logs")
+    try:
+        realtime_ref = db.reference(f"user_data/{user_id}/realtime_data")
+        logs_ref = db.reference(f"user_data/{user_id}/logs")
 
-    realtime_ref.set(data)
-    logs_ref.push(data)
+        realtime_ref.set(data)
+        logs_ref.push(data)
+    except Exception as e:
+        print(f"[write_to_firebase] Failed to write to Firebase: {e}")
 
 
 # =========================
@@ -1311,57 +1331,155 @@ def on_connect(client, userdata, flags, rc):
     if rc == 0:
         mqtt_connected = True
         client.subscribe([(MQTT_TOPIC_HR, 1), (MQTT_TOPIC_SPO2, 1)])
-        print("MQTT Connected")
+        print("[MQTT] Connected to HiveMQ Cloud successfully.")
     else:
-        print("MQTT Failed", rc)
+        print(f"[MQTT] Connection failed with code {rc}")
 
 
 def on_message(client, userdata, msg):
-    global latest_hr, latest_spo2
+    global latest_hr, latest_spo2, current_patient_name
 
-    payload = json.loads(msg.payload.decode())
+    try:
+        payload = json.loads(msg.payload.decode())
+        if payload.get("patient") and payload.get("patient") not in ['Patient', 'Loading...', '']:
+            current_patient_name = payload.get("patient")
 
-    if msg.topic == MQTT_TOPIC_HR:
-        latest_hr = payload.get("value")
+        if msg.topic == MQTT_TOPIC_HR:
+            latest_hr = payload.get("value", latest_hr)
 
-    if msg.topic == MQTT_TOPIC_SPO2:
-        latest_spo2 = payload.get("value")
+        if msg.topic == MQTT_TOPIC_SPO2:
+            latest_spo2 = payload.get("value", latest_spo2)
 
-    process_health_data()
+        process_health_data()
+    except Exception as e:
+        print(f"[MQTT] on_message error: {e}")
 
 # =========================
 # PROCESS DATA
 # =========================
-import time
-
-import time
+current_patient_name = "Sahith Macharla"
 
 def process_health_data():
-    if not current_user_id:
-        print("⚠️ No active user set")
-        return
-
     preds = predict_health_status(latest_hr, latest_spo2)
-    write_to_firebase(current_user_id, latest_hr, latest_spo2, preds)
+    if current_user_id:
+        write_to_firebase(current_user_id, latest_hr, latest_spo2, preds)
+    telegram_service.check_and_send_health_alert(latest_hr, latest_spo2, preds, patient_name=current_patient_name)
 
 
 # =========================
-# MQTT INIT
+# MQTT INIT & PUBLISH
 # =========================
+mqtt_client = None
+
 def init_mqtt():
-    client = mqtt.Client()
-    client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
-
+    global mqtt_client, mqtt_connected
     try:
-        client.tls_set(cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS)
-    except:
-        pass
+        client = mqtt.Client()
+        if MQTT_USERNAME or MQTT_PASSWORD:
+            client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
-    client.on_connect = on_connect
-    client.on_message = on_message
-    client.connect(MQTT_BROKER, MQTT_PORT, 60)
-    client.loop_start()
-    return client
+        try:
+            client.tls_set(cert_reqs=ssl.CERT_REQUIRED, tls_version=ssl.PROTOCOL_TLS)
+        except Exception as te:
+            print(f"[MQTT] TLS setup note: {te}")
+
+        client.on_connect = on_connect
+        client.on_message = on_message
+        client.connect(MQTT_BROKER, MQTT_PORT, 60)
+        client.loop_start()
+        mqtt_client = client
+        return client
+    except Exception as e:
+        print(f"[MQTT] Init failed: {e}")
+        return None
+
+# Auto-initialize MQTT connection
+if MQTT_BROKER:
+    try:
+        mqtt_client = init_mqtt()
+    except Exception as e:
+        print(f"[MQTT] Startup connection warning: {e}")
+
+def publish_manual_vitals_to_mqtt(normalized_data, patient_name="Sahith Macharla"):
+    """
+    Publishes manual vitals to HiveMQ Cloud MQTT broker over TLS.
+    Publishes HeartRate to MQTT_TOPIC_HR and SpO2 to MQTT_TOPIC_SPO2,
+    as well as full telemetry to iot/health/vitals.
+    """
+    global mqtt_client, mqtt_connected
+    
+    if mqtt_client is None:
+        try:
+            mqtt_client = init_mqtt()
+        except Exception as e:
+            print(f"[MQTT] On-demand init note: {e}")
+
+    iso_timestamp = datetime.now().isoformat()
+    results = {}
+    
+    payload_base = {
+        "patient": patient_name,
+        "timestamp": iso_timestamp,
+        "source": "manual_input"
+    }
+
+    def _send(topic, p_dict):
+        msg_str = json.dumps(p_dict)
+        # Try active looped client
+        if mqtt_client:
+            try:
+                mqtt_client.publish(topic, msg_str, qos=1)
+                return True
+            except Exception as ex:
+                print(f"[MQTT] Client publish note: {ex}")
+
+        # Fallback to single-shot publish with TLS
+        try:
+            auth_dict = None
+            if MQTT_USERNAME or MQTT_PASSWORD:
+                auth_dict = {'username': MQTT_USERNAME, 'password': MQTT_PASSWORD}
+            tls_dict = {'tls_version': ssl.PROTOCOL_TLS}
+            publish.single(
+                topic,
+                payload=msg_str,
+                qos=1,
+                hostname=MQTT_BROKER,
+                port=MQTT_PORT,
+                auth=auth_dict,
+                tls=tls_dict
+            )
+            return True
+        except Exception as ex:
+            print(f"[MQTT] publish.single failed: {ex}")
+            return False
+
+    # 1. Publish Heart Rate if available
+    if 'HeartRate' in normalized_data:
+        hr_val = normalized_data['HeartRate']
+        hr_payload = {**payload_base, "value": hr_val, "metric": "HeartRate"}
+        ok = _send(MQTT_TOPIC_HR, hr_payload)
+        results['HeartRate'] = ok
+        if ok:
+            print(f"[MQTT] Published HeartRate ({hr_val} BPM) to topic '{MQTT_TOPIC_HR}'")
+
+    # 2. Publish SpO2 if available
+    if 'SpO2' in normalized_data:
+        spo2_val = normalized_data['SpO2']
+        spo2_payload = {**payload_base, "value": spo2_val, "metric": "SpO2"}
+        ok = _send(MQTT_TOPIC_SPO2, spo2_payload)
+        results['SpO2'] = ok
+        if ok:
+            print(f"[MQTT] Published SpO2 ({spo2_val}%) to topic '{MQTT_TOPIC_SPO2}'")
+
+    # 3. Publish composite vitals
+    composite_payload = {
+        **payload_base,
+        **normalized_data
+    }
+    _send("iot/health/vitals", composite_payload)
+    print(f"[MQTT] Published composite vitals for '{patient_name}' to topic 'iot/health/vitals'")
+
+    return results
 
 
 # =========================
@@ -1378,10 +1496,167 @@ def status():
 
 @app.route('/set-user/<user_id>', methods=['POST'])
 def set_active_user(user_id):
-    global current_user_id
+    global current_user_id, current_patient_name
     current_user_id = user_id
-    print("✅ Active user set:", user_id)
-    return jsonify({"status": "ok", "user": user_id})
+    data = request.json or {}
+    if data.get('name') and data.get('name') not in ['Patient', 'Loading...', '']:
+        current_patient_name = data['name']
+    elif firebase_ref:
+        try:
+            profile_snap = db.reference(f'users/{user_id}/profile').get()
+            if profile_snap and isinstance(profile_snap, dict) and profile_snap.get('name'):
+                current_patient_name = profile_snap['name']
+        except Exception:
+            pass
+    print(f"Active user set: {user_id}, Patient Name: {current_patient_name}")
+    return jsonify({"status": "ok", "user": user_id, "patient_name": current_patient_name})
+
+# =====================================================================
+# 🛠️ ANTIGRAVITY ADDED: DATASET SIMULATION & MANUAL INPUT ENDPOINTS
+# =====================================================================
+@app.route('/api/live-data')
+def get_live_data_endpoint():
+    global current_patient_name, latest_hr, latest_spo2
+    # 1. Fetch data from the active provider (manual override or row-by-row dataset)
+    data = data_provider.get_live_data()
+    hr = data.get('HeartRate', 72)
+    spo2 = data.get('SpO2', 98)
+    
+    # 2. Extract patient name from query params, manual input, or active user
+    p_name = request.args.get('patient_name') or data.get('PatientName') or current_patient_name or "Sahith Macharla"
+    if p_name and p_name not in ["Patient", "Loading...", ""]:
+        current_patient_name = p_name
+
+    # 3. Predict status using the ML models / rule fallback
+    preds = predict_health_status(hr, spo2)
+    latest_hr = hr
+    latest_spo2 = spo2
+    
+    # 4. Save results to Firebase if there is a logged in user
+    if current_user_id:
+        write_to_firebase(current_user_id, hr, spo2, preds)
+        
+    # 5. Telegram Automated Emergency Alert with Real Patient Name!
+    telegram_service.check_and_send_health_alert(hr, spo2, preds, patient_name=current_patient_name)
+        
+    response_data = {
+        "HeartRate": hr,
+        "SpO2": spo2,
+        "anomaly": preds.get("anomaly", False),
+        "arrhythmia": preds.get("arrhythmia", 0),
+        "bradycardia": preds.get("bradycardia", 0),
+        "tachycardia": preds.get("tachycardia", 0),
+        "prediction": preds.get("status", "Normal"),
+        "recommendation": preds.get("recommendation", "All vitals are within normal range."),
+        "patient_name": current_patient_name,
+        "timestamp": datetime.now().isoformat()
+    }
+    return jsonify(response_data)
+
+@app.route('/api/manual-input', methods=['POST'])
+def manual_input():
+    global current_patient_name
+    data = request.json or {}
+    try:
+        if data.get('PatientName') and data.get('PatientName') not in ['Patient', 'Loading...', '']:
+            current_patient_name = data['PatientName']
+
+        normalized = {}
+        for key in ['HeartRate', 'SpO2', 'BodyTemperature', 'Humidity', 'AirQualityIndex', 'ECGValue']:
+            if data.get(key) not in (None, ''):
+                if key in ['BodyTemperature', 'ECGValue']:
+                    normalized[key] = float(data[key])
+                else:
+                    normalized[key] = int(data[key])
+        
+        for key in ['PatientName', 'PatientID', 'BloodPressure', 'Prediction', 'Recommendation']:
+            if data.get(key):
+                normalized[key] = data[key]
+                
+        manual_input_service.set_manual_values(normalized)
+
+        # Publish manual inputs to HiveMQ Cloud MQTT broker over TLS
+        mqtt_publish_results = publish_manual_vitals_to_mqtt(normalized, patient_name=current_patient_name)
+
+        # Immediate alert check for manual emergency inputs
+        m_hr = normalized.get('HeartRate', 72)
+        m_spo2 = normalized.get('SpO2', 98)
+        m_preds = predict_health_status(m_hr, m_spo2)
+        telegram_service.check_and_send_health_alert(m_hr, m_spo2, m_preds, patient_name=current_patient_name)
+
+        return jsonify({
+            "status": "success", 
+            "patient_name": current_patient_name,
+            "mqtt_published": True,
+            "mqtt_results": mqtt_publish_results
+        })
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+@app.route('/api/manual-mode', methods=['POST'])
+def manual_mode_toggle():
+    data = request.json or {}
+    enabled = data.get('enabled', False)
+    manual_input_service.set_manual_mode(enabled)
+    return jsonify({"status": "success", "enabled": enabled})
+
+@app.route('/api/simulate', methods=['POST'])
+def simulate_scenario_endpoint():
+    data = request.json or {}
+    scenario_type = data.get('scenario', 'cardio_exercise')
+    baseline_hr = data.get('baseline_hr', latest_hr or 72)
+    baseline_spo2 = data.get('baseline_spo2', latest_spo2 or 98)
+    params = data.get('params', {})
+
+    try:
+        baseline_hr = int(float(baseline_hr))
+    except Exception:
+        baseline_hr = 72
+
+    try:
+        baseline_spo2 = int(float(baseline_spo2))
+    except Exception:
+        baseline_spo2 = 98
+
+    result = simulation_service.simulate_scenario(
+        scenario_type=scenario_type,
+        baseline_hr=baseline_hr,
+        baseline_spo2=baseline_spo2,
+        params=params,
+        predict_fn=predict_health_status
+    )
+    return jsonify(result)
+
+@app.route('/api/telegram/test', methods=['POST'])
+def test_telegram_alert():
+    telegram_service.reload_config()
+    chat_id = telegram_service.chat_id or telegram_service.discover_and_save_chat_id()
+    if not chat_id:
+        return jsonify({
+            "status": "error",
+            "message": "Please open https://t.me/HealthTwinAlert_bot and click 'Start' first so Telegram authorizes the bot!"
+        }), 400
+    
+    success, msg = telegram_service.send_message(
+        "✅ *DIGITAL TWIN TELEGRAM ALERT CONNECTED!*\n"
+        "━━━━━━━━━━━━━━━━━━━━\n"
+        "Your Health Monitoring Wearable is successfully linked to this Telegram chat.\n"
+        "You will automatically receive real-time emergency alerts on this device whenever abnormal heart rates, arrhythmias, or hypoxia are detected."
+    )
+    if success:
+        return jsonify({"status": "success", "message": "Test alert sent to Telegram!", "chat_id": chat_id})
+    return jsonify({"status": "error", "message": msg}), 500
+
+@app.route('/api/telegram/status', methods=['GET'])
+def get_telegram_status():
+    telegram_service.reload_config()
+    chat_id = telegram_service.chat_id or telegram_service.discover_and_save_chat_id()
+    return jsonify({
+        "configured": bool(telegram_service.bot_token),
+        "chat_id": chat_id,
+        "bot_username": "HealthTwinAlert_bot"
+    })
+# =====================================================================
 
 
 

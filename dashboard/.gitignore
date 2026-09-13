@@ -26,3 +26,6 @@ yarn-error.log*
 *.env
 dashboard/backend/firebase-credentials.json
 
+# Python
+__pycache__/
+*.py[cod]

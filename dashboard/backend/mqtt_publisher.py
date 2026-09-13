@@ -1,7 +1,6 @@
 """
 MQTT Publisher - Excel-driven HR/SpO2 publisher
-Uses your dataset from:
-D:\\Semester 7\\DTCA Project\\iot-health-dashboard\\patients_data_with_alerts.xlsx
+Uses your dataset from current directory.
 """
 
 import json
@@ -24,8 +23,8 @@ MQTT_TOPIC_HR = os.getenv("MQTT_TOPIC_HR", "sensors/hr")
 MQTT_TOPIC_SPO2 = os.getenv("MQTT_TOPIC_SPO2", "sensors/spo2")
 INTERVAL = float(os.getenv("DATA_GENERATION_INTERVAL", 2.0))
 
-# Your Excel dataset path
-EXCEL_PATH = r"D:\Semester 7\DTCA Project\iot-health-dashboard\patients_data_with_alerts.xlsx"
+# 🛠️ ANTIGRAVITY ADDED: Relative path to work on any system instead of hardcoded D:\
+EXCEL_PATH = os.path.join(os.path.dirname(__file__), 'patients_data_with_alerts.xlsx')
 
 # Accepted column names
 HR_KEYS = ("HeartRate", "HR", "heart_rate", "hr", "Heart Rate")
@@ -34,11 +33,11 @@ SPO2_KEYS = ("SpO2", "spo2", "SPO2", "O2", "Sp O2")
 def load_excel_rows(path):
     try:
         df = pd.read_excel(path, engine="openpyxl")
-        print(f"📥 Excel loaded successfully ({len(df)} rows)")
+        print(f"[MQTT Publisher] Excel loaded successfully ({len(df)} rows)")
         print("Columns detected:", list(df.columns))
         return df.fillna("").to_dict(orient="records")
     except Exception as e:
-        print(f"❌ Failed to load Excel: {e}")
+        print(f"[MQTT Publisher] Failed to load Excel: {e}")
         return []
 
 def get_value(row, keys):
@@ -56,20 +55,20 @@ def safe_int(v):
     except:
         return None
 
-# MQTT callbacks
+# MQTT callbacks (🛠️ Emojis removed to prevent CP1252 crash)
 def on_connect(client, userdata, flags, rc):
     if rc == 0:
-        print("✅ Connected to MQTT")
+        print("[MQTT Publisher] Connected to MQTT Broker successfully")
     else:
-        print("❌ MQTT connection failed:", rc)
+        print("[MQTT Publisher] MQTT connection failed with code:", rc)
 
 def on_publish(client, userdata, mid):
-    print(f"📤 Published MID={mid}")
+    pass
 
 def main():
     rows = load_excel_rows(EXCEL_PATH)
     if not rows:
-        print("❌ No data to publish.")
+        print("[MQTT Publisher] No data to publish.")
         return
 
     client = mqtt.Client(client_id="excel_health_publisher")
@@ -88,7 +87,7 @@ def main():
     last_hr = None
     last_spo2 = None
 
-    print(f"🚀 Publishing data from Excel every {INTERVAL} seconds…")
+    print(f"[MQTT Publisher] Starting dataset publication every {INTERVAL} seconds...")
 
     try:
         while True:
@@ -123,7 +122,7 @@ def main():
             client.publish(MQTT_TOPIC_HR, json.dumps(hr_payload), qos=1)
             client.publish(MQTT_TOPIC_SPO2, json.dumps(spo2_payload), qos=1)
 
-            print(f"📡 [{idx+1}/{len(rows)}] HR={hr}, SpO2={spo2} → sent")
+            print(f"[MQTT Publisher] [{idx+1}/{len(rows)}] Sent HR={hr}, SpO2={spo2}")
 
             idx += 1
             if idx >= len(rows):   # Loop again
@@ -132,12 +131,12 @@ def main():
             time.sleep(INTERVAL)
 
     except KeyboardInterrupt:
-        print("\n⏹️ Stopped by user")
+        print("[MQTT Publisher] Stopped by user")
 
     finally:
         client.loop_stop()
         client.disconnect()
-        print("👋 Publisher stopped")
+        print("[MQTT Publisher] Stopped")
 
 if __name__ == "__main__":
     main()

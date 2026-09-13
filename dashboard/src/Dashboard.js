@@ -1,9 +1,12 @@
 import { useState, useEffect } from 'react';
-import { LineChart, Line, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { AlertTriangle, Heart, Activity, Droplets, Clock, User, Download, Shield, Moon, Bell } from 'lucide-react';
-import { getAuth, signOut, onAuthStateChanged } from "firebase/auth";
-import { auth, database } from "./HealthMonitoringSystem";
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import { AlertTriangle, Heart, Activity, Droplets, User, Download, Shield, Moon, Bell, Sparkles, Box } from 'lucide-react';
+import { signOut, onAuthStateChanged } from 'firebase/auth';
+import { auth, database } from './HealthMonitoringSystem';
 import { ref, onValue, get, query, orderByKey, limitToLast, onChildAdded } from 'firebase/database';
+import ManualInputPage from './ManualInputPage';
+import DigitalTwinAvatar from './DigitalTwinAvatar';
+import SimulationSandbox from './SimulationSandbox';
 
 
 
@@ -52,29 +55,29 @@ export default function Dashboard() {
 // This checks if a user is logged in
 // If not logged in, it redirects to login page
   useEffect(() => {
-  if (!auth) return;
+    if (!auth) return;
 
-  const unsubscribe = onAuthStateChanged(auth, (user) => {
-    if (!user) {
-      // User not logged in → redirect
-      window.location.href = "/";
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        window.location.href = '/';
       } else {
-      setUser(user); // 👤 STEP 7B: Save logged-in user
-    }
-  });
+        setUser(user);
+      }
+    });
 
-  return () => unsubscribe();
-}, [auth]);
+    return () => unsubscribe();
+  }, []);
 
-// 🔗 STEP 7: LINK LOGGED-IN USER WITH FLASK BACKEND
 useEffect(() => {
   if (!user) return;
 
+  const name = userProfile?.name || user.displayName || "Sahith Macharla";
   fetch(`http://localhost:5000/set-user/${user.uid}`, {
-    method: "POST"
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: name })
   });
-    
-}, [user]);
+}, [user, userProfile]);
 
 
 // 👤 STEP 11B: Fetch user profile from Firebase Database
@@ -131,8 +134,38 @@ useEffect(() => {
   };
 }, [database, user]);
 
-  
-    const initLogsListener = async (uid) => {
+  useEffect(() => {
+    if (!user) return;
+
+    const fetchLiveData = async () => {
+      try {
+        const pName = userProfile?.name || user?.displayName || "Sahith Macharla";
+        const response = await fetch(`http://localhost:5000/api/live-data?patient_name=${encodeURIComponent(pName)}`);
+        const data = await response.json();
+        if (response.ok) {
+          handleRealtimeData({
+            HeartRate: data.HeartRate,
+            SpO2: data.SpO2,
+            anomaly: data.anomaly || false,
+            arrhythmia: data.arrhythmia || 0,
+            bradycardia: data.bradycardia || 0,
+            tachycardia: data.tachycardia || 0,
+            prediction: data.Prediction || data.prediction || 'Normal',
+            recommendation: data.Recommendation || data.recommendation || 'All vitals are within normal range.',
+            timestamp: data.timestamp || new Date().toISOString()
+          });
+        }
+      } catch (error) {
+        console.error('Failed to fetch live data:', error);
+      }
+    };
+
+    fetchLiveData();
+    const interval = setInterval(fetchLiveData, 5000);
+    return () => clearInterval(interval);
+  }, [user]);
+
+  const initLogsListener = async (uid) => {
       if (!database) return;
       try {
         const logsQuery = query(
@@ -164,7 +197,8 @@ useEffect(() => {
               scenario: entry.scenario || ''
             };
           });
-          base.sort((a,b) => a.timestamp - b.timestamp);
+          // Sort descending: today/newest first, older data previously
+          base.sort((a,b) => b.timestamp - a.timestamp);
         }
         setHistoricalData(base);
         updateLogsRange(base);
@@ -195,9 +229,9 @@ useEffect(() => {
               recommendation: entry.recommendation,
               scenario: entry.scenario || ''
             };
-            const merged = [...prev, newEntry];
-            const sliceStart = Math.max(0, merged.length - 100);
-            const trimmed = merged.slice(sliceStart);
+            // Keep latest first (descending)
+            const merged = [newEntry, ...prev].sort((a,b) => b.timestamp - a.timestamp);
+            const trimmed = merged.slice(0, 100);
             updateLogsRange(trimmed);
             return trimmed;
           });
@@ -212,7 +246,8 @@ useEffect(() => {
         setLogsRange({ start: null, end: null });
         return;
       }
-      setLogsRange({ start: new Date(arr[0].timestamp), end: new Date(arr[arr.length-1].timestamp) });
+      const sorted = [...arr].sort((a,b) => a.timestamp - b.timestamp);
+      setLogsRange({ start: new Date(sorted[0].timestamp), end: new Date(sorted[sorted.length-1].timestamp) });
     };
   
     const handleRealtimeData = (data) => {
@@ -327,13 +362,33 @@ useEffect(() => {
             </div>
             <nav className="flex space-x-2">
               <button 
-                className={`px-4 py-2 rounded-lg transition-all ${view === 'dashboard' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${view === 'dashboard' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
                 onClick={() => setView('dashboard')}
               >
                 Dashboard
               </button>
               <button 
-                className={`px-4 py-2 rounded-lg transition-all ${view === 'logs' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${view === 'twin' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
+                onClick={() => setView('twin')}
+              >
+                <Box size={16} />
+                <span>3D Digital Twin</span>
+              </button>
+              <button 
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all flex items-center gap-1.5 ${view === 'simulation' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
+                onClick={() => setView('simulation')}
+              >
+                <Sparkles size={16} />
+                <span>What-If Simulation</span>
+              </button>
+              <button 
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${view === 'manual' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
+                onClick={() => setView('manual')}
+              >
+                Manual Input
+              </button>
+              <button 
+                className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${view === 'logs' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
                 onClick={() => setView('logs')}
               >
                 Logs
@@ -498,6 +553,53 @@ useEffect(() => {
               </div>
             </div>
 
+            {/* Quick Access Digital Twin & Simulation Banners */}
+            <div className="col-span-12 grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div 
+                onClick={() => setView('twin')}
+                className={`p-5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] flex items-center justify-between ${
+                  darkMode ? 'bg-gradient-to-r from-blue-900/40 to-indigo-900/30 border-blue-700/50 text-white' : 'bg-gradient-to-r from-blue-50 to-indigo-50 border-blue-200 text-gray-900'
+                }`}
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="p-3 rounded-xl bg-blue-500/20 text-blue-400">
+                    <Box size={26} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base">3D Bio-Twin Hologram</h3>
+                    <p className={`text-xs ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+                      Watch real-time WebGL organ-level heartbeat pulsing & free alarms
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white shadow">
+                  Explore 3D Twin →
+                </span>
+              </div>
+
+              <div 
+                onClick={() => setView('simulation')}
+                className={`p-5 rounded-xl border cursor-pointer transition-all hover:scale-[1.01] flex items-center justify-between ${
+                  darkMode ? 'bg-gradient-to-r from-purple-900/40 to-pink-900/30 border-purple-700/50 text-white' : 'bg-gradient-to-r from-purple-50 to-pink-50 border-purple-200 text-gray-900'
+                }`}
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="p-3 rounded-xl bg-purple-500/20 text-purple-400">
+                    <Sparkles size={26} />
+                  </div>
+                  <div>
+                    <h3 className="font-bold text-base">"What-If" Simulation Engine</h3>
+                    <p className={`text-xs ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+                      Simulate cardio exercise, beta-blockers & stress trajectories
+                    </p>
+                  </div>
+                </div>
+                <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-500 text-white shadow">
+                  Run Sandbox →
+                </span>
+              </div>
+            </div>
+
             {/* Chart */}
             <div className="col-span-12">
               <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
@@ -523,13 +625,44 @@ useEffect(() => {
           </div>
         )}
 
+        {view === 'twin' && (
+          <div className="grid grid-cols-1 gap-6">
+            <DigitalTwinAvatar
+              heartRate={currentData.HeartRate}
+              spo2={currentData.SpO2}
+              anomaly={currentData.anomaly}
+              arrhythmia={currentData.arrhythmia}
+              bradycardia={currentData.bradycardia}
+              tachycardia={currentData.tachycardia}
+              prediction={currentData.prediction}
+              darkMode={darkMode}
+            />
+          </div>
+        )}
+
+        {view === 'simulation' && (
+          <div className="grid grid-cols-1 gap-6">
+            <SimulationSandbox
+              baselineHr={currentData.HeartRate}
+              baselineSpo2={currentData.SpO2}
+              darkMode={darkMode}
+            />
+          </div>
+        )}
+
+        {view === 'manual' && (
+          <div className="grid grid-cols-1 gap-6">
+            <ManualInputPage darkMode={darkMode} />
+          </div>
+        )}
+
         {view === 'logs' && (
           <div className="grid grid-cols-1 gap-6">
             <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
               <div className="flex justify-between items-center mb-6">
                 <div>
                   <h2 className={`text-xl font-semibold ${darkMode ? 'text-white' : 'text-gray-800'}`}>Health Data Logs</h2>
-                  <p className={`text-sm mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Showing {historicalData.length} records • Range: {formatRange()}</p>
+                  <p className={`text-sm mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Showing {historicalData.length} records • Sorted: Newest (Today) → Oldest • Range: {formatRange()}</p>
                 </div>
                 <button onClick={downloadCSV} className="flex items-center px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-all">
                   <Download size={18} className="mr-2" /> Download CSV
