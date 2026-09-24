@@ -10,7 +10,11 @@ export default function DigitalTwinAvatar({
   bradycardia = 0,
   tachycardia = 0,
   prediction = 'Normal',
-  darkMode = true
+  darkMode = true,
+  patientName = 'Patient',
+  news2 = null,
+  vitalsAnalysis = null,
+  forecast = null
 }) {
   const mountRef = useRef(null);
   const audioCtxRef = useRef(null);
@@ -18,18 +22,33 @@ export default function DigitalTwinAvatar({
   const [browserNotificationsEnabled, setBrowserNotificationsEnabled] = useState(false);
   const [telegramSending, setTelegramSending] = useState(false);
   const [telegramMsg, setTelegramMsg] = useState('');
+  const [botUsername, setBotUsername] = useState('HealthTwinAlert_bot');
   const lastAlertTimeRef = useRef(0);
+
+  useEffect(() => {
+    fetch('http://localhost:5000/api/telegram/status')
+      .then((r) => r.json())
+      .then((d) => {
+        if (d?.bot_username) setBotUsername(d.bot_username);
+      })
+      .catch(() => {});
+  }, []);
 
   const sendTelegramTest = async () => {
     setTelegramSending(true);
     setTelegramMsg('');
     try {
-      const res = await fetch('http://localhost:5000/api/telegram/test', { method: 'POST' });
+      const res = await fetch('http://localhost:5000/api/telegram/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ patient_name: patientName })
+      });
       const data = await res.json();
+      if (data?.bot_username) setBotUsername(data.bot_username);
       if (res.ok) {
-        setTelegramMsg('✅ Real-time alert dispatched to your Telegram phone/device!');
+        setTelegramMsg(`✅ Real-time alert for ${patientName} dispatched to Telegram!`);
       } else {
-        setTelegramMsg(data.message || 'Please open @HealthTwinAlert_bot in Telegram and click Start first.');
+        setTelegramMsg(data.message || `Please open @${data?.bot_username || botUsername} in Telegram and click Start first.`);
       }
     } catch (e) {
       setTelegramMsg('Backend error. Make sure app.py is running.');
@@ -486,12 +505,12 @@ export default function DigitalTwinAvatar({
         <div className="mb-4 p-3 rounded-xl bg-blue-500/20 border border-blue-500/30 text-blue-300 text-xs flex items-center justify-between">
           <span>{telegramMsg}</span>
           <a
-            href="https://t.me/HealthTwinAlert_bot"
+            href={`https://t.me/${botUsername}`}
             target="_blank"
             rel="noreferrer"
             className="underline font-semibold text-white ml-2"
           >
-            Open @HealthTwinAlert_bot →
+            Open @{botUsername} →
           </a>
         </div>
       )}
@@ -540,6 +559,43 @@ export default function DigitalTwinAvatar({
               </p>
             </div>
           </div>
+        </div>
+
+        {/* Top Right Intelligence Overlays */}
+        <div className="absolute top-4 right-4 flex flex-col gap-2 items-end pointer-events-none">
+          {/* Autonomic Stress Overlay */}
+          {vitalsAnalysis && (
+            <div className="backdrop-blur-md bg-black/50 border border-white/10 rounded-xl px-3 py-1.5 text-right">
+              <p className="text-[9px] uppercase font-bold tracking-wider text-purple-300">Autonomic Stress</p>
+              <p className="text-xs font-bold text-white flex items-center justify-end gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: vitalsAnalysis.badge_color || '#3b82f6' }}></span>
+                <span>{vitalsAnalysis.stress_score ?? 28}/100</span>
+                <span className="text-[10px] font-normal text-gray-300">({vitalsAnalysis.stress_category || 'Balanced'})</span>
+              </p>
+            </div>
+          )}
+
+          {/* NEWS2 Score Overlay */}
+          {news2 && (
+            <div className="backdrop-blur-md bg-black/50 border border-white/10 rounded-xl px-3 py-1.5 text-right">
+              <p className="text-[9px] uppercase font-bold tracking-wider text-amber-300">NEWS2 Deterioration</p>
+              <p className="text-xs font-bold text-white flex items-center justify-end gap-1.5">
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: news2.badge_color || '#10b981' }}></span>
+                <span>Score: {news2.score ?? 0}</span>
+                <span className="text-[10px] font-normal text-gray-300">({news2.risk_level || 'Normal'})</span>
+              </p>
+            </div>
+          )}
+
+          {/* Criticality Forecast Warning if deteriorating */}
+          {forecast && forecast.time_to_hypoxia_min && (
+            <div className="backdrop-blur-md bg-red-950/80 border border-red-500/40 rounded-xl px-3 py-1.5 text-right animate-pulse">
+              <p className="text-[9px] uppercase font-bold tracking-wider text-red-300">Predictive Hypoxia</p>
+              <p className="text-[11px] font-bold text-red-100">
+                SpO2 &lt; 90% in ~{forecast.time_to_hypoxia_min}m
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Legend Overlay */}

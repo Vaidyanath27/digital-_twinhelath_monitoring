@@ -1,31 +1,14 @@
 import { useState, useEffect } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
-import { AlertTriangle, Heart, Activity, Droplets, User, Download, Shield, Moon, Bell, Sparkles, Box } from 'lucide-react';
+import { AlertTriangle, Heart, Activity, Droplets, User, Download, Shield, Moon, Bell, Sparkles, Box, FileText, Mic, Volume2, VolumeX, Radio, CheckCircle2, TrendingDown } from 'lucide-react';
 import { signOut, onAuthStateChanged } from 'firebase/auth';
 import { auth, database } from './HealthMonitoringSystem';
 import { ref, onValue, get, query, orderByKey, limitToLast, onChildAdded } from 'firebase/database';
 import ManualInputPage from './ManualInputPage';
 import DigitalTwinAvatar from './DigitalTwinAvatar';
 import SimulationSandbox from './SimulationSandbox';
-
-
-
-// Firebase imports
-
-
-
-// Firebase configuration
-// const firebaseConfig = {
-//   apiKey: "AIzaSyAW18uoDRVqwBlHbINXB_-MW5G8xYFNRsw",
-//   authDomain: "iot-project-27.firebaseapp.com",
-//   databaseURL: "https://my-health-project-60e96-default-rtdb.firebaseio.com",
-//   projectId: "iot-project-27",
-//   storageBucket: "iot-project-27.firebasestorage.app",
-//   messagingSenderId: "386019149130",
-//   appId: "1:386019149130:web:ae34ded7ddab55a5db6db3",
-//   measurementId: "G-T470J2MD26"
-// };
-
+import ClinicalReportModal from './ClinicalReportModal';
+import { voiceAssistant } from './services/voiceAssistant';
 
 export default function Dashboard() {
   const [user, setUser] = useState(null);
@@ -40,7 +23,11 @@ export default function Dashboard() {
     tachycardia: 0,
     prediction: "Normal",
     recommendation: "All vitals are within normal range.",
-    timestamp: Date.now()
+    timestamp: Date.now(),
+    news2: { score: 0, risk_level: "Normal", clinical_action: "Stable physiological parameters." },
+    forecast: { trajectory: "Stable", message: "Vitals are physiologically stable." },
+    vitals_analysis: { stress_score: 28, stress_category: "Normal / Balanced", hrv_rmssd: 42.0 },
+    caregiver_ack: { acknowledged: false }
   });
   const [historicalData, setHistoricalData] = useState([]);
   const [view, setView] = useState('dashboard');
@@ -48,6 +35,12 @@ export default function Dashboard() {
   const [darkMode, setDarkMode] = useState(true);
   const [notificationCount, setNotificationCount] = useState(0);
   const [logsRange, setLogsRange] = useState({ start: null, end: null });
+
+  // Advanced Clinical Features State
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(true);
+  const [voiceListening, setVoiceListening] = useState(false);
+  const [voiceDialog, setVoiceDialog] = useState(null);
 
 
 
@@ -71,7 +64,7 @@ export default function Dashboard() {
 useEffect(() => {
   if (!user) return;
 
-  const name = userProfile?.name || user.displayName || "Sahith Macharla";
+  const name = userProfile?.name || user.displayName || (user.email ? user.email.split('@')[0] : "Patient");
   fetch(`http://localhost:5000/set-user/${user.uid}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -141,7 +134,7 @@ useEffect(() => {
 
     const fetchLiveData = async () => {
       try {
-        const pName = userProfile?.name || user?.displayName || "Sahith Macharla";
+        const pName = userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : "Patient");
         const response = await fetch(`http://localhost:5000/api/live-data?patient_name=${encodeURIComponent(pName)}`);
         const data = await response.json();
         if (response.ok) {
@@ -154,7 +147,12 @@ useEffect(() => {
             tachycardia: data.tachycardia || 0,
             prediction: data.Prediction || data.prediction || 'Normal',
             recommendation: data.Recommendation || data.recommendation || 'All vitals are within normal range.',
-            timestamp: data.timestamp || new Date().toISOString()
+            timestamp: data.timestamp || new Date().toISOString(),
+            news2: data.news2,
+            forecast: data.forecast,
+            vitals_analysis: data.vitals_analysis,
+            caregiver_ack: data.caregiver_ack,
+            patient_name: data.patient_name
           });
         }
       } catch (error) {
@@ -165,6 +163,7 @@ useEffect(() => {
     fetchLiveData();
     const interval = setInterval(fetchLiveData, 5000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, userProfile?.name]);
 
   const initLogsListener = async (uid) => {
@@ -262,7 +261,12 @@ useEffect(() => {
         tachycardia: data.tachycardia || 0,
         prediction: data.prediction || "Normal",
         recommendation: data.recommendation || "All vitals are within normal range.",
-        timestamp: data.timestamp || new Date().toISOString()
+        timestamp: data.timestamp || new Date().toISOString(),
+        news2: data.news2 || currentData.news2,
+        forecast: data.forecast || currentData.forecast,
+        vitals_analysis: data.vitals_analysis || currentData.vitals_analysis,
+        caregiver_ack: data.caregiver_ack || currentData.caregiver_ack,
+        patient_name: data.patient_name || userProfile?.name || 'Patient'
       };
       setCurrentData(newData);
   
@@ -276,9 +280,45 @@ useEffect(() => {
         return nd;
       });
   
-      if (newData.anomaly || newData.arrhythmia || newData.bradycardia || newData.tachycardia) {
+      const isAbnormal = newData.anomaly || newData.arrhythmia === 1 || newData.bradycardia === 1 || newData.tachycardia === 1 || newData.SpO2 < 92 || (newData.news2 && newData.news2.score >= 5);
+      if (isAbnormal) {
         setNotificationCount(n => n + 1);
+        if (voiceActive) {
+          const pName = userProfile?.name || user?.displayName || 'Patient';
+          voiceAssistant.speakEmergencyGuidance(pName, newData.prediction, newData.HeartRate, newData.SpO2);
+        }
       }
+    };
+
+    const handleVoiceMicClick = () => {
+      if (voiceListening) {
+        voiceAssistant.stopListening();
+        setVoiceListening(false);
+        return;
+      }
+
+      setVoiceListening(true);
+      setVoiceDialog({ query: 'Listening... (Speak now: e.g. "What is my heart rate?")', response: '' });
+
+      voiceAssistant.startListening({
+        currentVitals: {
+          ...currentData,
+          patient_name: userProfile?.name || user?.displayName || 'Patient'
+        },
+        onResult: ({ transcript, response }) => {
+          setVoiceListening(false);
+          setVoiceDialog({ query: `You said: "${transcript}"`, response });
+          setTimeout(() => setVoiceDialog(null), 12000);
+        },
+        onError: (err) => {
+          setVoiceListening(false);
+          setVoiceDialog({ query: 'Voice Input', response: typeof err === 'string' ? err : 'Speech could not be detected.' });
+          setTimeout(() => setVoiceDialog(null), 6000);
+        },
+        onEnd: () => {
+          setVoiceListening(false);
+        }
+      });
     };
   
     const downloadCSV = () => {
@@ -348,10 +388,49 @@ useEffect(() => {
                Health Monitoring System
             </span>
           </h1>
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-3">
+            {/* Clinical PDF Report Modal Button */}
+            <button
+              onClick={() => setShowReportModal(true)}
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-400/40 flex items-center gap-1.5 transition-all shadow-sm"
+              title="Generate 1-Click Printable Clinical Telehealth PDF Summary Report"
+            >
+              <FileText size={15} />
+              <span>Clinical PDF</span>
+            </button>
+
+            {/* Hands-Free Voice Assistant Mic Button */}
+            <button
+              onClick={handleVoiceMicClick}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1.5 transition-all shadow-sm ${
+                voiceListening
+                  ? 'bg-red-500 text-white border-red-400 animate-pulse'
+                  : 'bg-white/15 text-white hover:bg-white/25 border-white/30'
+              }`}
+              title={voiceListening ? "Listening... Speak now" : "Hands-Free Voice Health Assistant (Click to ask your vitals)"}
+            >
+              <Mic size={15} className={voiceListening ? 'animate-bounce' : ''} />
+              <span>{voiceListening ? 'Listening...' : 'Voice AI'}</span>
+            </button>
+
+            {/* Voice Guidance Mute Toggle */}
+            <button
+              onClick={() => {
+                const next = !voiceActive;
+                setVoiceActive(next);
+                voiceAssistant.setVoiceEnabled(next);
+                if (next) voiceAssistant.speak("Voice guidance enabled.");
+              }}
+              className="p-2 rounded-full hover:bg-white/10 transition-all text-white"
+              title={voiceActive ? "Voice Guidance Active (Click to mute)" : "Voice Guidance Muted (Click to enable)"}
+            >
+              {voiceActive ? <Volume2 size={18} className="text-emerald-300" /> : <VolumeX size={18} className="text-gray-400" />}
+            </button>
+
             <button onClick={() => setDarkMode(!darkMode)} className="p-2 rounded-full hover:bg-white/10 transition-all">
               <Moon size={20} className="text-white" />
             </button>
+
             <div className="relative">
               <button className="p-2 rounded-full hover:bg-white/10 transition-all">
                 <Bell size={20} className="text-white" />
@@ -362,6 +441,7 @@ useEffect(() => {
                 )}
               </button>
             </div>
+
             <nav className="flex space-x-2">
               <button 
                 className={`px-3.5 py-2 rounded-lg text-sm font-medium transition-all ${view === 'dashboard' ? 'bg-white/20 text-white shadow-lg' : 'hover:bg-white/10 text-white/80'}`}
@@ -396,16 +476,41 @@ useEffect(() => {
                 Logs
               </button>
             </nav>
-             {/* 🚪 STEP 6B: Logout button (ADDED HERE) */}
-      <button
-        onClick={handleLogout}
-        className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white transition-all"
-      >
-        Logout
-      </button>
+            {/* Logout button */}
+            <button
+              onClick={handleLogout}
+              className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white transition-all text-sm font-medium"
+            >
+              Logout
+            </button>
           </div>
         </div>
       </header>
+
+      {/* Voice Assistant Interaction Floating Banner */}
+      {voiceDialog && (
+        <div className="container mx-auto px-6 pt-4">
+          <div className="p-3.5 rounded-xl bg-indigo-950/90 border border-indigo-500/40 text-white flex items-center justify-between text-xs shadow-xl animate-pulse">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-lg bg-indigo-500/30 text-indigo-300">
+                <Mic size={18} />
+              </div>
+              <div>
+                <p className="font-semibold text-indigo-200">{voiceDialog.query}</p>
+                {voiceDialog.response && (
+                  <p className="text-white mt-0.5 text-xs font-medium">🤖 {voiceDialog.response}</p>
+                )}
+              </div>
+            </div>
+            <button 
+              onClick={() => setVoiceDialog(null)}
+              className="text-gray-400 hover:text-white text-xs px-2.5 py-1 rounded bg-white/10 hover:bg-white/20 transition-all"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="container mx-auto p-6">
         {view === 'dashboard' && (
@@ -418,7 +523,7 @@ useEffect(() => {
                 </div>
                 <div className="ml-4">
                   <h2 className={`font-bold text-xl ${darkMode ? 'text-white' : 'text-gray-800'}`}>
-                      Patient: {userProfile?.name || "Loading..."}</h2>
+                    Patient: {userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : "Patient")}</h2>
 
                   <p className={`text-sm ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
                     Age: 65 • ID: IOT-2025-001 • Last Check: {new Date(currentData.timestamp).toLocaleString()}
@@ -540,6 +645,155 @@ useEffect(() => {
               </div>
             </div>
 
+            {/* 🌟 CLINICAL INTELLIGENCE: NEWS2 & AUTONOMIC STRESS PROFILE */}
+            <div className="col-span-12 grid grid-cols-1 md:grid-cols-2 gap-6">
+              
+              {/* Card 1: Clinical NEWS2 & Trend-to-Criticality Forecasting */}
+              <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-lg bg-amber-500/20 text-amber-400">
+                      <Shield size={22} />
+                    </div>
+                    <div>
+                      <h3 className={`text-base font-bold ${darkMode ? 'text-white' : 'text-gray-800'}`}>
+                        Clinical Deterioration (NEWS2)
+                      </h3>
+                      <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                        UK NHS National Early Warning Matrix
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span 
+                      className="px-3 py-1 rounded-full text-xs font-bold border"
+                      style={{
+                        backgroundColor: `${currentData.news2?.badge_color || '#10b981'}20`,
+                        color: currentData.news2?.badge_color || '#10b981',
+                        borderColor: `${currentData.news2?.badge_color || '#10b981'}50`
+                      }}
+                    >
+                      {currentData.news2?.risk_level || 'Normal'} Risk
+                    </span>
+                    <p className={`text-xs font-mono font-bold mt-1 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+                      Score: {currentData.news2?.score ?? 0}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-3 text-xs">
+                  <div className={`p-3 rounded-lg border ${
+                    currentData.forecast?.time_to_hypoxia_min
+                      ? 'bg-red-500/10 border-red-500/30 text-red-300'
+                      : darkMode ? 'bg-gray-700/40 border-gray-600/40 text-gray-300' : 'bg-gray-50 border-gray-200 text-gray-700'
+                  }`}>
+                    <div className="flex items-center gap-2 font-semibold mb-1">
+                      {currentData.forecast?.time_to_hypoxia_min ? (
+                        <TrendingDown size={16} className="text-red-400 animate-bounce" />
+                      ) : (
+                        <CheckCircle2 size={16} className="text-emerald-400" />
+                      )}
+                      <span>Trajectory: {currentData.forecast?.trajectory || 'Stable'}</span>
+                    </div>
+                    <p className="leading-relaxed">
+                      {currentData.forecast?.message || 'Physiological readings are within baseline equilibrium.'}
+                    </p>
+                  </div>
+
+                  <p className={`text-[11px] leading-relaxed italic ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                    Clinical Protocol: {currentData.news2?.clinical_action || 'Routine monitoring.'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Card 2: Autonomic Nervous System & Stress Index */}
+              <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
+                <div className="flex items-center justify-between mb-4">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-lg bg-purple-500/20 text-purple-400">
+                      <Activity size={22} />
+                    </div>
+                    <div>
+                      <h3 className={`text-base font-bold ${darkMode ? 'text-white' : 'text-gray-800'}`}>
+                        Autonomic Tone & Stress Index
+                      </h3>
+                      <p className={`text-xs ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
+                        Heart Rate Variability (HRV - RMSSD)
+                      </p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span 
+                      className="px-3 py-1 rounded-full text-xs font-bold border"
+                      style={{
+                        backgroundColor: `${currentData.vitals_analysis?.badge_color || '#3b82f6'}20`,
+                        color: currentData.vitals_analysis?.badge_color || '#3b82f6',
+                        borderColor: `${currentData.vitals_analysis?.badge_color || '#3b82f6'}50`
+                      }}
+                    >
+                      {currentData.vitals_analysis?.stress_category || 'Normal / Balanced'}
+                    </span>
+                    <p className={`text-xs font-mono font-bold mt-1 ${darkMode ? 'text-gray-300' : 'text-gray-600'}`}>
+                      {currentData.vitals_analysis?.stress_score ?? 28} / 100
+                    </p>
+                  </div>
+                </div>
+
+                {/* Progress bar */}
+                <div className="w-full bg-gray-700/40 rounded-full h-2.5 overflow-hidden mb-3">
+                  <div 
+                    className="h-2.5 rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.min(100, Math.max(5, currentData.vitals_analysis?.stress_score ?? 28))}%`,
+                      backgroundColor: currentData.vitals_analysis?.badge_color || '#3b82f6'
+                    }}
+                  ></div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3 text-xs pt-1">
+                  <div className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-700/30' : 'bg-gray-50'}`}>
+                    <span className="text-[11px] text-gray-400 block">HRV RMSSD</span>
+                    <span className="font-bold text-sm text-indigo-400">
+                      {currentData.vitals_analysis?.hrv_rmssd || 42} ms
+                    </span>
+                  </div>
+                  <div className={`p-2.5 rounded-lg ${darkMode ? 'bg-gray-700/30' : 'bg-gray-50'}`}>
+                    <span className="text-[11px] text-gray-400 block">Vagal Recovery Tone</span>
+                    <span className={`font-semibold text-xs ${darkMode ? 'text-gray-200' : 'text-gray-700'}`}>
+                      {currentData.vitals_analysis?.parasympathetic_tone || 'Optimal Recovery'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Card 3: Caregiver Remote Telegram Link & Acknowledgment Banner */}
+              <div className={`col-span-1 md:col-span-2 p-4 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs ${
+                currentData.caregiver_ack?.acknowledged
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : darkMode ? 'bg-blue-900/20 border-blue-700/40 text-blue-300' : 'bg-blue-50 border-blue-200 text-blue-800'
+              }`}>
+                <div className="flex items-center gap-2.5">
+                  <Radio size={18} className="animate-pulse flex-shrink-0" />
+                  <div>
+                    <span className="font-bold">Two-Way Telegram Caregiver Dispatch: </span>
+                    {currentData.caregiver_ack?.acknowledged ? (
+                      <span>Alert acknowledged remotely by caregiver <b>{currentData.caregiver_ack.by}</b> at {new Date(currentData.caregiver_ack.timestamp).toLocaleTimeString()}</span>
+                    ) : (
+                      <span>Connected & Standby. Caregivers can send <b>/vitals</b>, <b>/status</b>, or <b>/ack</b> via Telegram bot anytime.</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  onClick={() => setShowReportModal(true)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition-all flex items-center gap-1.5 flex-shrink-0"
+                >
+                  <FileText size={14} />
+                  <span>Clinical Report</span>
+                </button>
+              </div>
+
+            </div>
+
             {/* Recommendation */}
             <div className="col-span-12">
               <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
@@ -638,6 +892,10 @@ useEffect(() => {
               tachycardia={currentData.tachycardia}
               prediction={currentData.prediction}
               darkMode={darkMode}
+              patientName={userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : "Patient")}
+              news2={currentData.news2}
+              vitalsAnalysis={currentData.vitals_analysis}
+              forecast={currentData.forecast}
             />
           </div>
         )}
@@ -654,21 +912,33 @@ useEffect(() => {
 
         {view === 'manual' && (
           <div className="grid grid-cols-1 gap-6">
-            <ManualInputPage darkMode={darkMode} />
+            <ManualInputPage 
+              darkMode={darkMode} 
+              defaultPatientName={userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : "")}
+              defaultPatientId={user?.uid || ""}
+            />
           </div>
         )}
 
         {view === 'logs' && (
           <div className="grid grid-cols-1 gap-6">
             <div className={`${darkMode ? 'bg-gradient-to-br from-gray-800 to-gray-900' : 'bg-white'} rounded-xl shadow-xl p-6 border ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}>
-              <div className="flex justify-between items-center mb-6">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                 <div>
                   <h2 className={`text-xl font-semibold ${darkMode ? 'text-white' : 'text-gray-800'}`}>Health Data Logs</h2>
                   <p className={`text-sm mt-1 ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Showing {historicalData.length} records • Sorted: Newest (Today) → Oldest • Range: {formatRange()}</p>
                 </div>
-                <button onClick={downloadCSV} className="flex items-center px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-all">
-                  <Download size={18} className="mr-2" /> Download CSV
-                </button>
+                <div className="flex items-center gap-3">
+                  <button 
+                    onClick={() => setShowReportModal(true)} 
+                    className="flex items-center px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white transition-all shadow-md shadow-emerald-600/30 font-medium text-sm"
+                  >
+                    <FileText size={18} className="mr-2" /> Clinical PDF Report
+                  </button>
+                  <button onClick={downloadCSV} className="flex items-center px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white transition-all font-medium text-sm">
+                    <Download size={18} className="mr-2" /> Download CSV
+                  </button>
+                </div>
               </div>
 
               <div className="overflow-x-auto">
@@ -721,6 +991,19 @@ useEffect(() => {
           </div>
         </div>
       </footer>
+
+      {/* 📄 Clinical Telehealth PDF Summary Report Modal */}
+      <ClinicalReportModal
+        isOpen={showReportModal}
+        onClose={() => setShowReportModal(false)}
+        patientName={userProfile?.name || user?.displayName || (user?.email ? user.email.split('@')[0] : 'Patient')}
+        patientId={user?.uid || 'IOT-2025-001'}
+        historicalData={historicalData}
+        currentData={currentData}
+        news2={currentData.news2 || {}}
+        vitalsAnalysis={currentData.vitals_analysis || {}}
+        darkMode={darkMode}
+      />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Activity, Heart, Droplets, Thermometer, Gauge, Wind, Sparkles, ShieldCheck, RotateCcw, Radio } from 'lucide-react';
 
 const initialForm = {
@@ -15,11 +15,25 @@ const initialForm = {
   Recommendation: ''
 };
 
-export default function ManualInputPage({ darkMode }) {
-  const [formData, setFormData] = useState(initialForm);
+export default function ManualInputPage({ darkMode, defaultPatientName = '', defaultPatientId = '' }) {
+  const [formData, setFormData] = useState(() => ({
+    ...initialForm,
+    PatientName: defaultPatientName,
+    PatientID: defaultPatientId
+  }));
   const [manualMode, setManualMode] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (defaultPatientName || defaultPatientId) {
+      setFormData((prev) => ({
+        ...prev,
+        PatientName: prev.PatientName || defaultPatientName,
+        PatientID: prev.PatientID || defaultPatientId
+      }));
+    }
+  }, [defaultPatientName, defaultPatientId]);
 
   const handleChange = (e) => {
     const { name, value } = e.target;
@@ -49,7 +63,11 @@ export default function ManualInputPage({ darkMode }) {
 
       const mqttMsg = result.mqtt_published ? ' & published to HiveMQ Cloud MQTT Broker (TLS 8883)' : '';
       setStatusMessage(`Manual values submitted successfully${mqttMsg}.`);
-      setFormData(initialForm);
+      setFormData({
+        ...initialForm,
+        PatientName: defaultPatientName,
+        PatientID: defaultPatientId
+      });
     } catch (error) {
       setStatusMessage(error.message || 'Submission failed.');
     } finally {
@@ -58,7 +76,11 @@ export default function ManualInputPage({ darkMode }) {
   };
 
   const handleReset = () => {
-    setFormData(initialForm);
+    setFormData({
+      ...initialForm,
+      PatientName: defaultPatientName,
+      PatientID: defaultPatientId
+    });
     setStatusMessage('Form cleared.');
   };
 

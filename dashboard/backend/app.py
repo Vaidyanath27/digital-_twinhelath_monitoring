@@ -1049,6 +1049,8 @@ from services.manual_input_service import ManualInputService
 from services.data_provider_service import DataProviderService
 from services.simulation_service import SimulationService
 from services.telegram_alert_service import TelegramAlertService
+from services.predictive_engine import predictive_engine
+from services.vitals_analysis_service import vitals_analysis_service
 
 dataset_service = DatasetService()
 manual_input_service = ManualInputService()
@@ -1292,6 +1294,29 @@ def generate_recommendation(pred, heart_rate, spo2):
     return "Multiple Issues Detected", " ".join(issues)
 
 
+def get_current_telemetry_snapshot():
+    hr = latest_hr or 72
+    spo2 = latest_spo2 or 98
+    preds = predict_health_status(hr, spo2)
+    n2 = predictive_engine.compute_news2(hr, spo2)
+    stress = vitals_analysis_service.calculate_metrics()
+    return {
+        "patient_name": current_patient_name or "Patient",
+        "HeartRate": hr,
+        "SpO2": spo2,
+        "prediction": preds.get("status", "Normal"),
+        "news2_score": n2.get("score", 0),
+        "news2_risk": n2.get("risk_level", "Normal"),
+        "stress_category": stress.get("stress_category", "Normal")
+    }
+
+# Start Telegram Two-Way Interactive Listener (non-blocking daemon thread)
+try:
+    telegram_service.start_polling(get_current_telemetry_snapshot)
+except Exception as _e:
+    print(f"[TelegramAlert] Warning starting polling: {_e}")
+
+
 # =========================
 # FIREBASE WRITE
 # =========================
@@ -1357,7 +1382,7 @@ def on_message(client, userdata, msg):
 # =========================
 # PROCESS DATA
 # =========================
-current_patient_name = "Sahith Macharla"
+current_patient_name = "Patient"
 
 def process_health_data():
     preds = predict_health_status(latest_hr, latest_spo2)
@@ -1400,7 +1425,7 @@ if MQTT_BROKER:
     except Exception as e:
         print(f"[MQTT] Startup connection warning: {e}")
 
-def publish_manual_vitals_to_mqtt(normalized_data, patient_name="Sahith Macharla"):
+def publish_manual_vitals_to_mqtt(normalized_data, patient_name="Patient"):
     """
     Publishes manual vitals to HiveMQ Cloud MQTT broker over TLS.
     Publishes HeartRate to MQTT_TOPIC_HR and SpO2 to MQTT_TOPIC_SPO2,
@@ -1522,22 +1547,37 @@ def get_live_data_endpoint():
     hr = data.get('HeartRate', 72)
     spo2 = data.get('SpO2', 98)
     
-    # 2. Extract patient name from query params, manual input, or active user
-    p_name = request.args.get('patient_name') or data.get('PatientName') or current_patient_name or "Sahith Macharla"
-    if p_name and p_name not in ["Patient", "Loading...", ""]:
-        current_patient_name = p_name
+    # 2. Extract patient name from query params (logged in user), dataset, or active state
+    req_name = request.args.get('patient_name')
+    if req_name and req_name not in ["Patient", "Loading...", ""]:
+        current_patient_name = req_name
+    elif not current_patient_name or current_patient_name in ["Patient", "Loading..."]:
+        if data.get('PatientName') and data.get('PatientName') not in ["Patient", "Loading...", ""]:
+            current_patient_name = data.get('PatientName')
 
     # 3. Predict status using the ML models / rule fallback
     preds = predict_health_status(hr, spo2)
     latest_hr = hr
     latest_spo2 = spo2
+
+    # 4. Clinical NEWS2 & Trend-to-Criticality Forecasting
+    predictive_engine.add_reading(hr, spo2)
+    news2_data = predictive_engine.compute_news2(hr, spo2)
+    forecast_data = predictive_engine.forecast_criticality(hr, spo2)
+
+    # 5. Autonomic Stress Index & Heart Rate Variability (HRV)
+    stress_data = vitals_analysis_service.process_reading(hr)
     
-    # 4. Save results to Firebase if there is a logged in user
+    # 6. Save results to Firebase if there is a logged in user
     if current_user_id:
         write_to_firebase(current_user_id, hr, spo2, preds)
         
-    # 5. Telegram Automated Emergency Alert with Real Patient Name!
-    telegram_service.check_and_send_health_alert(hr, spo2, preds, patient_name=current_patient_name)
+    # 7. Telegram Automated Emergency Alert with Real Patient Name & NEWS2 score!
+    telegram_service.check_and_send_health_alert(
+        hr, spo2, preds, 
+        patient_name=current_patient_name,
+        news2_score=news2_data.get("score")
+    )
         
     response_data = {
         "HeartRate": hr,
@@ -1549,9 +1589,26 @@ def get_live_data_endpoint():
         "prediction": preds.get("status", "Normal"),
         "recommendation": preds.get("recommendation", "All vitals are within normal range."),
         "patient_name": current_patient_name,
-        "timestamp": datetime.now().isoformat()
+        "timestamp": datetime.now().isoformat(),
+        # Clinical & Predictive Additions
+        "news2": news2_data,
+        "forecast": forecast_data,
+        "vitals_analysis": stress_data,
+        "caregiver_ack": telegram_service.last_ack
     }
     return jsonify(response_data)
+
+@app.route('/api/caregiver/ack', methods=['GET', 'POST'])
+def caregiver_ack_endpoint():
+    if request.method == 'POST':
+        data = request.json or {}
+        by = data.get('by', 'Clinician / Caregiver')
+        telegram_service.last_ack = {
+            "acknowledged": True,
+            "by": by,
+            "timestamp": datetime.now().isoformat()
+        }
+    return jsonify(telegram_service.last_ack)
 
 @app.route('/api/manual-input', methods=['POST'])
 def manual_input():
@@ -1630,31 +1687,38 @@ def simulate_scenario_endpoint():
 @app.route('/api/telegram/test', methods=['POST'])
 def test_telegram_alert():
     telegram_service.reload_config()
+    data = request.json or {}
+    p_name = data.get('patient_name') or current_patient_name or "Patient"
+    bot_name = telegram_service.get_bot_username()
     chat_id = telegram_service.chat_id or telegram_service.discover_and_save_chat_id()
     if not chat_id:
         return jsonify({
             "status": "error",
-            "message": "Please open https://t.me/HealthTwinAlert_bot and click 'Start' first so Telegram authorizes the bot!"
+            "bot_username": bot_name,
+            "message": f"Please open https://t.me/{bot_name} and click 'Start' first so Telegram authorizes the bot!"
         }), 400
     
     success, msg = telegram_service.send_message(
-        "✅ *DIGITAL TWIN TELEGRAM ALERT CONNECTED!*\n"
-        "━━━━━━━━━━━━━━━━━━━━\n"
-        "Your Health Monitoring Wearable is successfully linked to this Telegram chat.\n"
-        "You will automatically receive real-time emergency alerts on this device whenever abnormal heart rates, arrhythmias, or hypoxia are detected."
+        f"✅ *DIGITAL TWIN TELEGRAM ALERT LINKED!*\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"👤 *Logged-in Patient:* *{p_name}*\n"
+        f"📱 *Status:* Linked to Telegram Chat\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"Emergency alerts for *{p_name}* will be dispatched automatically to this chat whenever abnormal vitals (hypoxia, arrhythmias, tachycardia, or bradycardia) are detected."
     )
     if success:
-        return jsonify({"status": "success", "message": "Test alert sent to Telegram!", "chat_id": chat_id})
-    return jsonify({"status": "error", "message": msg}), 500
+        return jsonify({"status": "success", "message": f"Test alert sent for {p_name}!", "chat_id": chat_id, "bot_username": bot_name, "patient_name": p_name})
+    return jsonify({"status": "error", "message": msg, "bot_username": bot_name}), 500
 
 @app.route('/api/telegram/status', methods=['GET'])
 def get_telegram_status():
     telegram_service.reload_config()
     chat_id = telegram_service.chat_id or telegram_service.discover_and_save_chat_id()
+    bot_name = telegram_service.get_bot_username()
     return jsonify({
         "configured": bool(telegram_service.bot_token),
         "chat_id": chat_id,
-        "bot_username": "HealthTwinAlert_bot"
+        "bot_username": bot_name
     })
 # =====================================================================
 
