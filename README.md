@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🏥 IoT Health Monitoring System
 
 <div align="center">
@@ -666,3 +667,6 @@ If you find this project useful, please consider giving it a star ⭐!
 [⬆ Back to Top](#-iot-health-monitoring-system)
 
 </div>
+=======
+# my_project
+>>>>>>> d766fd6a84b7d2fd1b93018d598bd5373a7da262
